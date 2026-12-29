@@ -84,6 +84,13 @@ class Settings:
         if address and not address.is_global:
             raise ValueError("AI 地址必须使用公网 HTTPS 服务")
 
+    @property
+    def is_dashscope(self):
+        host = urlsplit(self.base_url).hostname or ""
+        return host in {"dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com"} or host.endswith(
+            (".dashscope.aliyuncs.com", ".maas.aliyuncs.com")
+        )
+
     @classmethod
     def from_env(cls, demo=False):
         return cls(
@@ -272,11 +279,7 @@ class AIProvider:
         payload = dict(payload)
         official = urlsplit(self.settings.base_url).hostname == "api.openai.com"
         host = urlsplit(self.settings.base_url).hostname or ""
-        qwen = self.settings.model.startswith("qwen") and (
-            host == "dashscope.aliyuncs.com"
-            or host.endswith(".dashscope.aliyuncs.com")
-            or host.endswith(".maas.aliyuncs.com")
-        )
+        qwen = self.settings.model.startswith("qwen") and self.settings.is_dashscope
         reasoning = self.settings.model.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4"))
         # Preserve explicit per-request overrides and skip effort settings on the small probe.
         connection_check = payload.get("max_tokens", 100) <= 16

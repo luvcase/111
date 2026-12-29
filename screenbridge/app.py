@@ -21,6 +21,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from .grids import annotate_grids, grid_context, read_grids
 from .images import encode_question_image, image_mime
+from .interview import interview_models
 from .provider import MODEL_PRESETS, MODES, AIProvider, ProviderError, Settings
 from .store import Store
 
@@ -365,6 +366,14 @@ def create_app(settings=None, token=None, provider=None, data_dir: Path | None =
         store.close()
 
     app = FastAPI(title="ScreenBridge", lifespan=lifespan, docs_url=None, redoc_url=None)
+    # In-process launcher only. No microphone controls or secret-bearing HTTP route.
+    def local_interview_models(session):
+        owner = owner_for(session)
+        if not owner:
+            return {}
+        return interview_models(models_for(owner), workspace_for(owner)["model_ids"], settings.demo)
+
+    app.state.interview_models = local_interview_models
     app.state.pair_token, app.state.store = token, store
     app.state.jobs, app.state.tasks = history_for("device"), tasks
     app.mount("/static", StaticFiles(directory=STATIC), name="static")

@@ -237,6 +237,11 @@ class RuntimeController:
         instance = self.directory / "instance.json"
         instance.unlink(missing_ok=True)
 
+    def interview_models(self):
+        session = self.directory / "desktop-session.txt"
+        token = session.read_text().strip() if session.exists() else self.token
+        return self.server.config.app.state.interview_models(token)
+
     def open_capture_panel(self):
         with httpx.Client(timeout=3, trust_env=False) as client:
             response = client.post(
@@ -268,6 +273,24 @@ def package_smoke(result_path, native=None):
             try:
                 root.withdraw()
                 root.update()
+                if sys.platform == "win32" and native:
+                    import pyaudiowpatch as pa
+
+                    from .interview import SAMPLE_QUESTION, interview_models
+                    from .interview_panel import InterviewPanel
+
+                    assert pa.get_portaudio_version() > 0
+                    panel = InterviewPanel(root, lambda: interview_models({}, [], demo=True))
+                    panel.record.invoke()
+                    deadline = time.monotonic() + 5
+                    while panel.busy and time.monotonic() < deadline:
+                        root.update()
+                        time.sleep(0.02)
+                    assert not panel.busy and panel.window.winfo_viewable()
+                    assert panel.question.get("1.0", "end-1c") == SAMPLE_QUESTION
+                    assert "同步风险" in panel.answer.get("1.0", "end")
+                    panel.close()
+                    result["interview_demo_checked"] = True
                 if sys.platform == "darwin":
                     from .macos_hotkeys import MacHotKeys
 
@@ -360,9 +383,13 @@ def show_app(directory):
         messagebox.showinfo("ScreenBridge", "软件已经运行，请打开已有的 ScreenBridge 窗口。")
         return 0
     root = tk.Tk()
-    root.title("ScreenBridge 0.9.2")
-    root.geometry("560x550" if sys.platform == "darwin" else "540x490")
-    root.minsize(540, 550 if sys.platform == "darwin" else 490)
+    version = "0.10.0" if sys.platform == "win32" else "0.9.2"
+    root.title(f"ScreenBridge {version}")
+    if sys.platform == "win32":
+        root.minsize(540, 560)
+    else:
+        root.geometry("560x550" if sys.platform == "darwin" else "540x490")
+        root.minsize(540, 550 if sys.platform == "darwin" else 490)
     root.configure(background="#f3f7f5")
     style = ttk.Style(root)
     style.theme_use("clam")
@@ -429,12 +456,32 @@ def show_app(directory):
 
         threading.Thread(target=worker, daemon=True).start()
 
+    interview = None
+
+    def open_interview():
+        nonlocal interview
+        from .interview_panel import InterviewPanel
+
+        runtime = controller["value"]
+        if not runtime or controller["busy"] or controller["closing"]:
+            status.set("请等待软件启动完成。")
+            return
+        if interview and interview.window.winfo_exists():
+            interview.window.deiconify()
+            interview.window.lift()
+            return
+        interview = InterviewPanel(root, runtime.interview_models)
+
+    def close_interview():
+        if interview and interview.window.winfo_exists():
+            interview.close()
+
     def capture_diagnostics():
         try:
             saved = json.loads((directory / "desktop-status.json").read_text(encoding="utf-8"))
             updated = time.strftime("%m-%d %H:%M:%S", time.localtime(saved["updated_at"]))
             report = (
-                f"应用版本：0.9.2\n截图客户端最后更新：{updated}\n"
+                f"应用版本：{version}\n截图客户端最后更新：{updated}\n"
                 f"快捷键监听：{saved.get('hotkeys', '未知')}\n"
                 f"最后收到的快捷键：{saved.get('last_shortcut', '尚未收到')}\n"
                 f"最近的虚拟按键：{saved.get('last_input', '尚未收到')}\n"
@@ -456,6 +503,7 @@ def show_app(directory):
     def launch():
         if controller["busy"]:
             return
+        close_interview()
         controller["busy"] = True
         requested_demo = demo.get()
         status.set("正在启动软件，请稍候…")
@@ -485,6 +533,7 @@ def show_app(directory):
             return
         if controller["closing"]:
             return
+        close_interview()
         controller["closing"] = True
         status.set("正在退出软件…")
 
@@ -513,6 +562,10 @@ def show_app(directory):
     ttk.Button(buttons, text="截图诊断", command=capture_diagnostics).grid(
         row=2, column=1, padx=5, pady=5
     )
+    if sys.platform == "win32":
+        ttk.Button(buttons, text="语音模拟面试", command=open_interview).grid(
+            row=3, column=0, columnspan=2, sticky="ew", padx=5, pady=5
+        )
     if sys.platform == "darwin":
         from .macos import open_permission_settings, permission_status
 
